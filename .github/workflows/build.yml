@@ -1,0 +1,127 @@
+name: Build
+
+# Every push is checked, tested and built on all three systems. A tag such as v0.1.0 also
+# publishes the three packages as a GitHub release.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  BLOOD_VERSION: "0.0.26"
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Blood, GTK and the test tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends \
+            libgtk-3-dev libayatana-appindicator3-1 xvfb openbox xclip xdotool imagemagick
+          a="blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
+          mkdir -p "$RUNNER_TEMP/dl" "$HOME/.local/blood" && cd "$RUNNER_TEMP/dl"
+          curl -fsSL --retry 3 -O "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/$a" \
+            -O "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/SHA256SUMS.txt"
+          grep "  $a\$" SHA256SUMS.txt | sha256sum -c -
+          tar -xzf "$a" -C "$HOME/.local/blood"
+          echo "$HOME/.local/blood" >> "$GITHUB_PATH"
+      - run: blood check
+      - run: blood lint
+      - run: blood test
+      - name: Build
+        # `generic` also runs on CPUs without AVX2.
+        run: BLOOD_CPU=generic blood build copycan.main -o copycan
+      - name: Drive the app
+        run: xvfb-run -a tests/linux.sh ./copycan
+      - run: mkdir dist && packaging/linux.sh copycan dist/CopyCan-linux-x64.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: CopyCan-linux
+          path: dist/*
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Blood
+        run: |
+          a="blood-$BLOOD_VERSION-macos-arm64.tar.gz"
+          mkdir -p "$RUNNER_TEMP/dl" "$HOME/.local/blood" && cd "$RUNNER_TEMP/dl"
+          curl -fsSL --retry 3 -O "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/$a" \
+            -O "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/SHA256SUMS.txt"
+          grep "  $a\$" SHA256SUMS.txt | shasum -a 256 -c -
+          tar -xzf "$a" -C "$HOME/.local/blood"
+          echo "$HOME/.local/blood" >> "$GITHUB_PATH"
+      - run: blood check
+      - run: blood test
+      - name: Build for Apple Silicon and Intel
+        run: |
+          blood build copycan.main -o copycan-arm64
+          BLOOD_CPU=generic blood build copycan.main --target macos-x64 -o copycan-x64
+          lipo -create copycan-arm64 copycan-x64 -output copycan
+          lipo -info copycan
+      - name: Drive the app
+        run: tests/macos.sh ./copycan
+      - name: Package
+        run: |
+          mkdir dist
+          version=0.1.0
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version=${GITHUB_REF_NAME#v}; fi
+          packaging/macos.sh copycan "$version" dist/CopyCan-macos-universal.dmg
+      - uses: actions/upload-artifact@v7
+        with:
+          name: CopyCan-macos
+          path: dist/*
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Blood
+        run: |
+          $ErrorActionPreference = "Stop"
+          $script = Join-Path $env:RUNNER_TEMP "install-blood.ps1"
+          Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/v$env:BLOOD_VERSION/tools/install/install.ps1" -OutFile $script
+          & $script -Version $env:BLOOD_VERSION
+          "$env:LOCALAPPDATA\Programs\Blood\bin" >> $env:GITHUB_PATH
+      - run: blood check
+      - run: blood test
+      - name: Build
+        run: |
+          $env:BLOOD_CPU = "x86-64"
+          blood build copycan.main -o CopyCan.exe
+      - name: Drive the app
+        run: tests/windows.ps1 .\CopyCan.exe
+      - name: Package
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Compress-Archive CopyCan.exe, LICENSE dist\CopyCan-windows-x64.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: CopyCan-windows
+          path: dist/*
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, macos, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}

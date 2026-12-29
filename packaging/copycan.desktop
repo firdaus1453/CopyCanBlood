@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=CopyCan
+Comment=Clipboard history in the tray
+Exec=copycan
+Icon=copycan
+Categories=Utility;

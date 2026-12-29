@@ -1,0 +1,52 @@
+/// CopyCan: a clipboard history manager that lives in the tray or menu bar.
+///
+/// Everything the app decides is Blood. `native/` holds one small C or Objective-C file per
+/// system, which only talks to that system's clipboard, tray, menu and global shortcut.
+Package {
+    name: "copycan"
+    version: "0.1.0"
+    entry: "copycan.main"
+    toolchain: "0.0.26"
+    caps: [.Clock, .Env, .Fs, .Stdio]
+    deps: []
+    windows: Windows {
+        icon: "assets/CopyCan.ico"
+        product: "CopyCan"
+        description: "CopyCan clipboard history"
+    }
+    ffi: Ffi {
+        symbols: ["copycan_*"]
+        common: Link { include_dirs: ["native"] }
+        macos: Link {
+            c_sources: ["native/shell_mac.m"]
+            c_flags: ["-std=c11", "-fobjc-arc", "-Wall", "-Wextra"]
+            frameworks: ["AppKit", "Carbon", "Foundation"]
+        }
+        linux: Link {
+            c_sources: ["native/shell_linux.c"]
+            // GTK's headers sit in different places on Debian (one per CPU), Fedora and Arch.
+            // Clang ignores the directories that do not exist.
+            c_flags: [
+                "-std=c11", "-Wall", "-Wextra", "-Wno-deprecated-declarations",
+                "-I/usr/include/gtk-3.0",
+                "-I/usr/include/glib-2.0",
+                "-I/usr/lib/x86_64-linux-gnu/glib-2.0/include",
+                "-I/usr/lib/aarch64-linux-gnu/glib-2.0/include",
+                "-I/usr/lib/glib-2.0/include",
+                "-I/usr/include/pango-1.0",
+                "-I/usr/include/harfbuzz",
+                "-I/usr/include/cairo",
+                "-I/usr/include/gdk-pixbuf-2.0",
+                "-I/usr/include/atk-1.0",
+                "-I/usr/include/freetype2",
+            ]
+            libs: ["gtk-3", "gdk-3", "gobject-2.0", "glib-2.0", "X11", "dl"]
+        }
+        windows: Link {
+            c_sources: ["native/shell_win.c"]
+            c_flags: ["-std=c11", "-DWIN32_LEAN_AND_MEAN", "-DUNICODE", "-D_UNICODE", "-Wall", "-Wextra"]
+            libs: ["user32", "shell32"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+    }
+}

@@ -1,0 +1,129 @@
+namespace copycan
+
+priv const PATH: str = "/home/me/.clipboard_history.txt"
+
+priv struct FakeDesktop {
+    started: Started
+    events: Vec<Event>
+    clipboard: Option<str>
+    menu: Vec<MenuItem>
+    stopped: bool
+}
+
+/// Sets up and inspects `Shell.Memory`.
+priv service Desktop {
+    fn set_started(s: Started)
+    fn copy(text: Option<str>)
+    fn queue(event: Event)
+    fn clipboard() -> Option<str>
+    fn menu() -> Vec<MenuItem>
+    fn stopped() -> bool
+}
+
+/// A desktop in memory. `wait` hands out the queued events, then `Quit`.
+priv layer Shell.Memory: Shell, Desktop {
+    let state: Shared<Mutex<FakeDesktop>> = Shared.new_mutex(FakeDesktop {
+        started: .Ready, events: [], clipboard: .None, menu: [], stopped: false
+    })
+
+    fn set_started(s: Started) { state.with_mutex { mut st => st.started = s } }
+    fn copy(text: Option<str>) { state.with_mutex { mut st => st.clipboard = text.clone() } }
+    fn queue(event: Event) { state.with_mutex { mut st => st.events.push(event) } }
+    fn clipboard() -> Option<str> { state.with_mutex { mut st => st.clipboard.clone() } }
+    fn menu() -> Vec<MenuItem> { state.with_mutex { mut st => st.menu.clone() } }
+    fn stopped() -> bool { state.with_mutex { mut st => st.stopped } }
+
+    fn start() -> Started { state.with_mutex { mut st => st.started } }
+    fn stop() { state.with_mutex { mut st => st.stopped = true } }
+    fn set_menu(items: [MenuItem]) { state.with_mutex { mut st => st.menu = items.to_vec() } }
+    fn wait() -> Event {
+        state.with_mutex { mut st =>
+            if st.events.is_empty() { Event.Quit } else {
+                let e = st.events[0]
+                st.events.drop_front(1)
+                e
+            }
+        }
+    }
+    fn read_clipboard() -> Option<str> { state.with_mutex { mut st => st.clipboard.clone() } }
+    fn write_clipboard(text: str) -> bool {
+        state.with_mutex { mut st => st.clipboard = .Some(text.clone()) }
+        true
+    }
+}
+
+priv fn copied(mut h: History, text: str) needs { Shell, Desktop, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
+    Desktop.copy(.Some(text.clone()))
+    let _ = step(mut h, .Clipboard, PATH)?
+}
+
+test "a copy lands in the menu and in the file" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, Shell.Memory } {
+        std.sys.Fs.make_dir_all("/home/me")?
+        let h = load(PATH)?
+        copied(mut h, "first")?
+        copied(mut h, "second")?
+        assert Desktop.menu() == menu(h)
+        assert Desktop.menu()[2] == MenuItem.Action { id: h.entries[0].id, text: "1. second" }
+        let saved = load(PATH)?
+        assert saved.entries.len() == 2
+        assert saved.entries[0].text == "second"
+    }
+}
+
+test "picking an old text copies it and moves it to the top" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, Shell.Memory } {
+        std.sys.Fs.make_dir_all("/home/me")?
+        let h = History.new()
+        copied(mut h, "old")?
+        let id: u32 = h.entries[0].id
+        copied(mut h, "new")?
+        assert step(mut h, .Picked { id }, PATH)?
+        assert Desktop.clipboard() == Option.Some("old")
+        assert h.entries.len() == 2
+        assert h.entries[0].text == "old"
+        // The desktop then reports our own write, which changes nothing.
+        assert step(mut h, .Clipboard, PATH)?
+        assert h.entries.len() == 2
+    }
+}
+
+test "clear empties the menu and the file, quit stops" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, Shell.Memory } {
+        std.sys.Fs.make_dir_all("/home/me")?
+        let h = History.new()
+        copied(mut h, "secret")?
+        assert step(mut h, .Picked { id: CLEAR_ID }, PATH)?
+        assert Desktop.menu()[2] == MenuItem.Label { text: "No history yet" }
+        assert std.sys.Fs.read_text(PATH)? == ""
+        assert !step(mut h, .Picked { id: QUIT_ID }, PATH)?
+    }
+}
+
+test "images and unknown menu ids change nothing" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, Shell.Memory } {
+        let h = History.new()
+        Desktop.copy(.None)
+        assert step(mut h, .Clipboard, PATH)?
+        assert step(mut h, .Picked { id: 999 }, PATH)?
+        assert h.entries.is_empty()
+        assert !std.sys.Fs.exists(PATH)?
+    }
+}
+
+test "runs until the session ends, even when it cannot save" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Stdio.Null, Shell.Memory } {
+        Desktop.copy(.Some("kept"))
+        Desktop.queue(.Clipboard)
+        assert run("/missing/dir/file") == 0
+        assert Desktop.stopped()
+        assert Desktop.menu()[2] is .Action { .. }
+    }
+}
+
+test "without a desktop it reports failure" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Stdio.Null, Shell.Memory } {
+        Desktop.set_started(.Failed)
+        assert run(PATH) == 1
+    }
+}

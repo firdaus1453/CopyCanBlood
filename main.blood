@@ -1,0 +1,24 @@
+namespace copycan
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ShellSys, Shell.Live } {
+        let .Some(home) = std.sys.home_dir() else {
+            std.sys.Stdio.eprintln("copycan: no home directory")
+            return 1
+        }
+        let path: str = std.path.join(home, FILE_NAME)
+        // Two copies would overwrite each other's history.
+        let lock = std.sys.Fs.try_lock_path(path) catch {
+            std.sys.IoError { kind, .. } => {
+                std.sys.Stdio.eprintln("copycan: cannot lock $path: $kind")
+                return 1
+            }
+        }
+        let .Some(held) = move lock else {
+            std.sys.Stdio.eprintln("copycan: already running")
+            return 0
+        }
+        defer std.sys.Fs.Lock.release(move held)
+        run(path)
+    }
+}

@@ -1,0 +1,99 @@
+/// What the app needs from the desktop, and the layer that gets it from `native/`.
+namespace copycan
+
+@derive(Copy, Eq, Show)
+pub enum Event {
+    /// The clipboard changed.
+    Clipboard
+    /// The user picked the menu item with this id.
+    Picked { id: u32 }
+    /// The session is ending.
+    Quit
+}
+
+@derive(Eq, Show)
+pub enum MenuItem {
+    Label { text: str }
+    Action { id: u32, text: str }
+    Separator
+}
+
+@derive(Copy, Eq, Show)
+pub enum Started {
+    Ready
+    /// Another program owns the shortcut, or the desktop has none to give. The tray menu works.
+    NoShortcut
+    /// There is no desktop to run on.
+    Failed
+}
+
+/// The desktop: clipboard, tray icon, menu and global shortcut.
+pub service Shell {
+    fn start() -> Started
+    fn stop()
+    /// Replaces the menu that the tray icon and the shortcut open.
+    fn set_menu(items: [MenuItem])
+    /// Waits for the next event.
+    fn wait() -> Event
+    /// The text on the clipboard, or `.None` when it holds something else.
+    fn read_clipboard() -> Option<str>
+    fn write_clipboard(text: str) -> bool
+}
+
+/// The C functions in `native/shell.h`.
+pub extern service ShellSys {
+    fn start() -> i32 = "copycan_start"
+    fn stop() = "copycan_stop"
+    fn menu_begin() = "copycan_menu_begin"
+    fn menu_add(kind: u32, id: u32, text: [u8]) = "copycan_menu_add"
+    fn menu_commit() = "copycan_menu_commit"
+    fn wait(mut id: u32) -> u32 = "copycan_wait"
+    fn clip_fetch() -> i64 = "copycan_clip_fetch"
+    fn clip_copy(mut out: [u8]) -> u64 = "copycan_clip_copy"
+    fn clip_set(text: [u8]) -> i32 = "copycan_clip_set"
+}
+
+pub layer Shell.Live: Shell needs { ShellSys } {
+    fn start() -> Started {
+        match ShellSys.start() {
+            0 => .Ready
+            1 => .NoShortcut
+            _ => .Failed
+        }
+    }
+
+    fn stop() { ShellSys.stop() }
+
+    fn set_menu(items: [MenuItem]) {
+        ShellSys.menu_begin()
+        for item in items {
+            match item {
+                .Label { text } => ShellSys.menu_add(0, 0, text)
+                .Action { id, text } => ShellSys.menu_add(1, id, text)
+                .Separator => ShellSys.menu_add(2, 0, "")
+            }
+        }
+        ShellSys.menu_commit()
+    }
+
+    fn wait() -> Event {
+        let id: u32 = 0
+        match ShellSys.wait(mut id) {
+            1 => .Clipboard
+            2 => .Picked { id }
+            _ => .Quit
+        }
+    }
+
+    fn read_clipboard() -> Option<str> {
+        let size: i64 = ShellSys.clip_fetch()
+        if size <= 0 { return .None }
+        let buf: Vec<u8> = Vec.filled(size.to_u64(), 0)
+        let got: u64 = ShellSys.clip_copy(mut buf)
+        if got != buf.len() { return .None }
+        let text: str = std.bytes.to_str(buf) catch { std.Malformed { .. } => return .None }
+        .Some(move text)
+    }
+
+    fn write_clipboard(text: str) -> bool { ShellSys.clip_set(text) == 0 }
+}

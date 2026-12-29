@@ -1,0 +1,86 @@
+namespace copycan
+
+priv fn texts(h: History) -> str {
+    let out: str = ""
+    for e in h.entries { out.push("${e.text}|") }
+    out
+}
+
+test "newest first, without duplicates" {
+    let h = History.new()
+    assert h.add("a", 1)
+    assert h.add("b", 2)
+    assert h.add("a", 3)
+    assert texts(h) == "a|b|"
+    assert h.entries[0].unix_secs == 3
+}
+
+test "ignores blank text and a repeat of the first entry" {
+    let h = History.new()
+    assert !h.add(" \n\t ", 1)
+    assert h.add("a", 1)
+    assert !h.add("a", 2)
+    assert h.entries.len() == 1
+}
+
+test "keeps white space around real text" {
+    let h = History.new()
+    assert h.add("  a\n", 1)
+    assert h.entries[0].text == "  a\n"
+}
+
+test "drops the oldest entry past the limit" {
+    let h = History.new()
+    for i in 0..MAX_ENTRIES + 5 { assert h.add("item $i", i) }
+    assert h.entries.len() == MAX_ENTRIES
+    assert h.entries[0].text == "item 54"
+    assert h.entries[MAX_ENTRIES - 1].text == "item 5"
+}
+
+test "an id keeps naming its text after the list changes" {
+    let h = History.new()
+    assert h.add("old", 1)
+    let id: u32 = h.entries[0].id
+    assert h.add("new", 2)
+    assert h.text_of(id) == Option.Some("old")
+    h.clear()
+    assert h.text_of(id) is .None
+    assert h.add("later", 3)
+    assert h.text_of(id) is .None
+}
+
+test "preview is one short line" {
+    assert preview("a\nb\tc\r\nd") == "a b c  d"
+    let long: str = ""
+    for _ in 0..41u64 { long.push("é") }
+    let want: str = ""
+    for _ in 0..40u64 { want.push("é") }
+    assert preview(want) == want
+    want.push("...")
+    assert preview(long) == want
+}
+
+test "reads the file the Swift app writes" {
+    let good = History.decode(std.bytes.of_str("1700000002\n9\ntwo\nmøre\n1700000001\n3\none\n"))
+    assert texts(good) == "two\nmøre|one|"
+    assert good.entries[1].unix_secs == 1700000001
+}
+
+test "damaged files never trap" {
+    for bad in ["", "\n", "x\n1\na\n", "1\n", "1\n99\nabc", "1\n18446744073709551615\na\n", "99999999999999999999\n1\na\n"] {
+        assert History.decode(std.bytes.of_str(bad)).entries.is_empty()
+    }
+    assert texts(History.decode(std.bytes.of_str("2\n1\na\n1\n50\nb"))) == "a|"
+}
+
+test "what is saved is what is read" (seed: u64, mut random: std.Tape) {
+    let pieces: Vec<str> = ["a", "\n", "7\n", "é", "📋", " ", "\r\n", "12"]
+    let h = History.new()
+    for i in 0..random.pick(60) {
+        let text: str = "$i"
+        for _ in 0..random.pick(6) { text.push(pieces[random.pick(8)]) }
+        let _ = h.add(text, i)
+    }
+    let back = History.decode(h.encode().view_of())
+    assert texts(back) == texts(h)
+}

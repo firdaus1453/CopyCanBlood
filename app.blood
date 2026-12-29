@@ -1,0 +1,113 @@
+/// The app itself: it waits for desktop events and keeps the history, the menu and the saved
+/// file in step.
+namespace copycan
+
+pub const CLEAR_ID: u32 = 1
+pub const QUIT_ID: u32 = 2
+pub const FILE_NAME: str = ".clipboard_history.txt"
+
+/// A larger file is not one of ours, so it is not read.
+priv const MAX_FILE_BYTES: u64 = 1073741824
+
+pub fn menu(h: History) -> Vec<MenuItem> {
+    let items: Vec<MenuItem> = [.Label { text: "📋 Clipboard History" }, .Separator]
+    if h.entries.is_empty() {
+        items.push(.Label { text: "No history yet" })
+    } else {
+        let n: u64 = 0
+        for e in h.entries {
+            n += 1
+            items.push(.Action { id: e.id, text: "$n. ${preview(e.text)}" })
+        }
+    }
+    items.push(.Separator)
+    items.push(.Action { id: CLEAR_ID, text: "Clear History" })
+    items.push(.Action { id: QUIT_ID, text: "Quit" })
+    items
+}
+
+/// A missing file is an empty history. Any other failure is reported, because saving over a
+/// file that could not be read would lose it.
+pub fn load(path: str) -> History needs { std.sys.Fs } fails { std.sys.IoError } {
+    let data = try {
+        std.sys.Fs.read_regular_bounded(path, MAX_FILE_BYTES)?
+    } catch {
+        std.sys.IoError { kind, .. } if kind is .NotFound => return History.new()
+        _ => ?
+    }
+    History.decode(data.view_of())
+}
+
+/// Replaces the file in one step, readable only by its owner.
+pub fn save(h: History, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = h.encode()
+    let file = std.sys.AtomicFile.create(path, 0o600)?
+    try { std.sys.AtomicFile.write_all(file, bytes.view_of())? } catch {
+        e => { std.sys.AtomicFile.abort(move file); fail e }
+    }
+    std.sys.AtomicFile.commit(move file)?
+}
+
+/// Handles one event. Returns false when the app should quit.
+pub fn step(mut h: History, event: Event, path: str) -> bool
+    needs { Shell, std.sys.Clock, std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    let changed: bool = match event {
+        .Quit => return false
+        .Clipboard => match Shell.read_clipboard() {
+            .Some(text) => h.add(text, now_secs())
+            .None => false
+        }
+        .Picked { id } => {
+            if id == QUIT_ID { return false }
+            if id == CLEAR_ID {
+                h.clear()
+                true
+            } else if h.text_of(id) is .Some(text) {
+                Shell.write_clipboard(text) && h.add(text, now_secs())
+            } else { false }
+        }
+    }
+    if changed {
+        Shell.set_menu(menu(h))
+        save(h, path)?
+    }
+    true
+}
+
+priv fn now_secs() -> u64 needs { std.sys.Clock } {
+    std.num.max(std.sys.Clock.wall().ns / 1000000000, 0).to_u64()
+}
+
+/// Runs until the user quits. A failed save is reported and the app goes on, since the history
+/// in memory is still good and the next change saves all of it again.
+pub fn run(path: str) -> u8 needs { Shell, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let h = load(path) catch {
+        std.sys.IoError { path: p, kind } => {
+            std.sys.Stdio.eprintln("copycan: cannot read $p: $kind")
+            return 1
+        }
+    }
+    match Shell.start() {
+        .Ready => {}
+        .NoShortcut => std.sys.Stdio.eprintln("copycan: the global shortcut is not available; use the tray icon")
+        .Failed => {
+            std.sys.Stdio.eprintln("copycan: cannot connect to the desktop")
+            return 1
+        }
+    }
+    defer Shell.stop()
+    Shell.set_menu(menu(h))
+    while true {
+        let event = Shell.wait()
+        let go_on: bool = step(mut h, event, path) catch {
+            std.sys.IoError { path: p, kind } => {
+                std.sys.Stdio.eprintln("copycan: cannot save $p: $kind")
+                true
+            }
+        }
+        if !go_on { break }
+    }
+    0
+}

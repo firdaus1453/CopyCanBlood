@@ -1,0 +1,120 @@
+/// The clipboard history: newest first, no duplicates, at most `MAX_ENTRIES` entries.
+///
+/// The file format is the one the Swift CopyCan writes, so an existing history keeps working.
+/// Each entry is three parts: the time in Unix seconds, the length of the text in bytes, and the
+/// text itself, each followed by a line feed.
+namespace copycan
+
+pub const MAX_ENTRIES: u64 = 50
+pub const PREVIEW_CHARS: u64 = 40
+
+/// `Entry.id` counts up from here. Smaller ids belong to the fixed menu items.
+pub const FIRST_ENTRY_ID: u32 = 100
+
+@derive(Eq, Show)
+pub struct Entry {
+    /// Names the entry while the app runs, so a menu that was opened before the list changed
+    /// still picks the right text. It is not saved.
+    id: u32
+    text: str
+    unix_secs: u64
+}
+
+pub struct History {
+    entries: Vec<Entry>
+    priv next_id: u32
+}
+
+pub fn History.new() -> History {
+    History { entries: [], next_id: FIRST_ENTRY_ID }
+}
+
+/// Puts `text` first. A copy of the same text further down goes away, and so does the oldest
+/// entry once the list is full. Returns false, and changes nothing, when `text` is only white
+/// space or is already first.
+pub fn History.add(mut h: History, text: str, unix_secs: u64) -> bool {
+    if std.text.trim_view(text).is_empty() { return false }
+    if h.entries.len() > 0 && h.entries[0].text == text { return false }
+    let kept: Vec<Entry> = []
+    kept.push(Entry { id: h.next_id, text: text.clone(), unix_secs })
+    h.next_id += 1
+    for e in move std.mem.take(mut h.entries) {
+        if kept.len() < MAX_ENTRIES && e.text != text { kept.push(move e) }
+    }
+    h.entries = move kept
+    true
+}
+
+pub fn History.clear(mut h: History) {
+    h.entries = []
+}
+
+pub fn History.text_of(h: History, id: u32) -> Option<str> {
+    for e in h.entries {
+        if e.id == id { return .Some(e.text.clone()) }
+    }
+    .None
+}
+
+/// One menu line for `text`: line breaks and tabs become spaces, and long text is cut.
+pub fn preview(text: str) -> str {
+    let out: str = ""
+    let n: u64 = 0
+    for c in text.chars() {
+        if n == PREVIEW_CHARS {
+            out.push("...")
+            break
+        }
+        let code: u32 = c
+        if code < 32 { out.push(" ") } else { std.text.push_char(mut out, c) }
+        n += 1
+    }
+    out
+}
+
+pub fn History.encode(h: History) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for e in h.entries {
+        out.push_u64(e.unix_secs)
+        out.push_str("\n")
+        out.push_u64(e.text.len())
+        out.push_str("\n")
+        out.push_str(e.text)
+        out.push_str("\n")
+    }
+    out
+}
+
+/// Reads a saved history. Reading stops at the first damaged entry, and what came before it
+/// is kept.
+pub fn History.decode(data: [u8]) -> History {
+    let h = History.new()
+    let at: u64 = 0
+    while at < data.len() && h.entries.len() < MAX_ENTRIES {
+        let .Some(secs) = number_line(data, at) else { break }
+        let .Some(size) = number_line(data, secs.next) else { break }
+        if size.value > data.len() - size.next { break }
+        let end: u64 = size.next + size.value
+        let text: str = std.bytes.to_str(data[size.next..end]) catch { std.Malformed { .. } => break }
+        h.entries.push(Entry { id: h.next_id, text: move text, unix_secs: secs.value })
+        h.next_id += 1
+        at = if end < data.len() && data[end] == '\n' { end + 1 } else { end }
+    }
+    h
+}
+
+@derive(Copy)
+priv struct NumberLine {
+    value: u64
+    next: u64
+}
+
+/// The decimal number on the line that starts at `at`, and where the next line starts.
+priv fn number_line(data: [u8], at: u64) -> Option<NumberLine> {
+    let end: u64 = at
+    while end < data.len() && data[end] != '\n' { end += 1 }
+    if end == data.len() { return .None }
+    let text: str = std.bytes.to_str(data[at..end]) catch { std.Malformed { .. } => return .None }
+    let value: u64 = std.num.parse_u64(text) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+    .Some(NumberLine { value, next: end + 1 })
+}
