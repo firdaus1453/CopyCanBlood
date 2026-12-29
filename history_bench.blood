@@ -1,0 +1,44 @@
+/// Speed of the work behind one copy, on a full history. Run with `blood bench`.
+namespace copycan
+
+/// `MAX_ENTRIES` texts of about 1 KB each.
+priv fn full_history() -> History {
+    let h = History.new()
+    for i in 0..MAX_ENTRIES {
+        let text: str = "entry $i "
+        while text.len() < 1000 { text.push("some copied text, ") }
+        let _ = h.add(text, i)
+    }
+    h
+}
+
+pub fn bench_add_to_full_history(mut b: std.perf.Bencher) -> u64 {
+    let h = full_history()
+    let n: u64 = 0
+    while b.step() {
+        n += 1
+        let _ = h.add("copy $n", n)
+    }
+    h.entries.len()
+}
+
+pub fn bench_build_menu(mut b: std.perf.Bencher) -> u64 {
+    let h = full_history()
+    let n: u64 = 0
+    while b.step() { n = menu(h).len().black_box() }
+    n
+}
+
+pub fn bench_encode_file(mut b: std.perf.Bencher) -> u64 {
+    let h = full_history()
+    let n: u64 = 0
+    while b.step() { n = h.encode().len().black_box() }
+    n
+}
+
+pub fn bench_decode_file(mut b: std.perf.Bencher) -> u64 {
+    let data = full_history().encode()
+    let n: u64 = 0
+    while b.step() { n = History.decode(data.view_of()).entries.len().black_box() }
+    n
+}

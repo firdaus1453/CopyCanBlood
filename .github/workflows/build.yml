@@ -38,6 +38,10 @@ jobs:
         run: BLOOD_CPU=generic blood build copycan.main -o copycan
       - name: Drive the app
         run: xvfb-run -a tests/linux.sh ./copycan
+      - name: Benchmark
+        run: |
+          blood bench | tee -a "$GITHUB_STEP_SUMMARY"
+          xvfb-run -a python3 bench/app.py Blood=./copycan | tee -a "$GITHUB_STEP_SUMMARY"
       - run: mkdir dist && packaging/linux.sh copycan dist/CopyCan-linux-x64.tar.gz
       - uses: actions/upload-artifact@v7
         with:
@@ -68,6 +72,15 @@ jobs:
           lipo -info copycan
       - name: Drive the app
         run: tests/macos.sh ./copycan
+      - name: Benchmark against the Swift app
+        # Both are built for Apple Silicon only, so the file sizes compare.
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          git clone -q https://github.com/firdaus1453/CopyCan "$RUNNER_TEMP/swift"
+          git -C "$RUNNER_TEMP/swift" checkout -q 5ccd295
+          swift build -c release --package-path "$RUNNER_TEMP/swift"
+          python3 bench/app.py Blood=./copycan-arm64 Swift="$RUNNER_TEMP/swift/.build/release/CopyCanSwift" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Package
         run: |
           mkdir dist
@@ -102,6 +115,8 @@ jobs:
           blood build copycan.main -o CopyCan.exe
       - name: Drive the app
         run: tests/windows.ps1 .\CopyCan.exe
+      - name: Benchmark
+        run: python bench/app.py Blood=CopyCan.exe | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
       - name: Package
         run: |
           New-Item -ItemType Directory dist | Out-Null
