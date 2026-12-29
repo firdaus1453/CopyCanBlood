@@ -36,6 +36,33 @@ Packages are built for every version tag, on the [releases page](https://github.
 - On Wayland, CopyCan runs through XWayland. The shortcut then only works while an X11 window has the focus, so use the tray icon instead.
 - GNOME shows tray icons only with the AppIndicator extension, which Ubuntu includes. Installing `libayatana-appindicator3-1` gives the best tray icon.
 
+## 📊 Performance
+
+| Metric | Windows x64 | Linux x64 |
+|---|---|---|
+| Binary size | 640 KB | 242 KB |
+| Memory | 10.6 MB | 28.7 MB |
+| Idle CPU | 0% (none measured in 8 seconds) | 0% (none measured in 8 seconds) |
+| Refresh | No polling: the system reports each copy | No polling: the system reports each copy |
+
+Measured on GitHub's `windows-2025` and `ubuntu-24.04` machines on 29 December 2026 with a full history of 50 texts of 1 KB each, as the median of three rounds. Linux memory includes the GTK libraries that other apps share. On macOS the app checks for a new copy every 500 ms, because macOS does not report them.
+
+The work behind one copy, on Linux with the same full history:
+
+| Step | Time |
+|---|---|
+| Add a text and drop the oldest | 0.4 µs |
+| Build the menu | 20 µs |
+| Encode the file | 2 µs |
+| Read the file at startup | 5 µs |
+
+Every build repeats these measurements and shows them in its [summary](https://github.com/firdaus1453/CopyCanBlood/actions). To run them yourself:
+
+```sh
+blood bench                                # the steps
+python3 bench/app.py Blood=./copycan       # the running app; it takes over the clipboard
+```
+
 ## Your data
 
 Everything stays on your computer. The history is plain text in `.clipboard_history.txt` in your home folder. **That includes passwords, if you copy them.** On macOS and Linux only your user can read the file. *Clear History* empties it.
