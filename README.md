@@ -89,7 +89,7 @@ blood build copycan.main -o copycan     # copycan.exe on Windows
 
 `tests/` holds a script per system that starts the built app and copies, picks and clears texts in it.
 
-To publish a release, push a tag such as `v0.1.0`.
+To publish a release, push a tag such as `v0.1.0`, or publish one with a new tag on the releases page. The packages are added when the builds pass.
 
 ## How it is put together
 
