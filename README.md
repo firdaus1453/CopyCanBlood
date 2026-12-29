@@ -38,14 +38,25 @@ Packages are built for every version tag, on the [releases page](https://github.
 
 ## 📊 Performance
 
-| Metric | Windows x64 | Linux x64 |
-|---|---|---|
-| Binary size | 640 KB | 242 KB |
-| Memory | 10.6 MB | 28.7 MB |
-| Idle CPU | 0% (none measured in 8 seconds) | 0% (none measured in 8 seconds) |
-| Refresh | No polling: the system reports each copy | No polling: the system reports each copy |
+| Metric | Windows x64 | Linux x64 | macOS arm64 |
+|---|---|---|---|
+| Binary size | 640 KB | 242 KB | 306 KB |
+| Memory | 10.6 MB | 28.7 MB | 29.0 MB |
+| Idle CPU | 0% (none measured in 8 seconds) | 0% (none measured in 8 seconds) | 0.62% |
+| Refresh | No polling: the system reports each copy | No polling: the system reports each copy | Every 500 ms |
 
-Measured on GitHub's `windows-2025` and `ubuntu-24.04` machines on 29 December 2026 with a full history of 50 texts of 1 KB each, as the median of three rounds. Linux memory includes the GTK libraries that other apps share. On macOS the app checks for a new copy every 500 ms, because macOS does not report them.
+Next to the [Swift CopyCan](https://github.com/firdaus1453/CopyCan), on the same Mac and both built for Apple Silicon only:
+
+| Metric | Blood | Swift |
+|---|---|---|
+| Binary size | 306 KB | 123 KB |
+| Memory | 29.0 MB | 28.6 MB |
+| Idle CPU | 0.62% | 0.62% |
+| From copy to saved | 333 ms | 304 ms |
+
+macOS does not report copies, so both apps look every 500 ms, and the time from copy to saved is mostly that wait.
+
+Measured on GitHub's `windows-2025`, `ubuntu-24.04` and `macos-15` machines on 29 December 2026 with a full history of 50 texts of 1 KB each, as the median of three rounds. Linux memory includes the GTK libraries that other apps share.
 
 The work behind one copy, on Linux with the same full history:
 
